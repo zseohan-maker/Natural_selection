@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>자연선택 시뮬레이터</title>
+  <style>
+    :root { color-scheme: light; }
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif; line-height:1.55; margin:0; background:#f7f7f8;}
+    header{background:#111827; color:#fff; padding:18px 16px;}
+    header h1{margin:0; font-size:20px;}
+    header p{margin:6px 0 0; opacity:.9; font-size:13px;}
+    main{max-width:980px; margin:0 auto; padding:16px;}
+    .card{background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:14px; margin:12px 0;}
+    .warn{background:#fff7ed; border:1px solid #fed7aa; color:#9a3412;}
+    .row{display:flex; gap:12px; flex-wrap:wrap;}
+    .row > *{flex:1 1 280px;}
+    label.title{display:block; font-weight:700; margin-bottom:6px;}
+    input[type="text"], select{width:100%; padding:10px; border:1px solid #d1d5db; border-radius:10px; font-size:14px;}
+    input[type="file"]{width:100%;}
+    .hint{font-size:12px; color:#6b7280; margin-top:6px;}
+    fieldset{border:1px solid #e5e7eb; border-radius:12px; padding:10px 12px; margin:10px 0;}
+    legend{padding:0 6px; font-weight:800;}
+    .checks{display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:10px;}
+    .check{
+      display:flex; gap:10px; align-items:flex-start;
+      padding:10px; border-radius:12px; border:1px solid #eef2f7; background:#fafafa;
+    }
+    .check input{margin-top:3px; width:18px; height:18px;}
+    .check label{cursor:pointer; display:block;}
+    .meta{font-size:12px; color:#6b7280; margin-top:2px;}
+    .btns{display:flex; gap:10px; flex-wrap:wrap; margin-top:12px;}
+    button{padding:10px 12px; border-radius:10px; border:1px solid #d1d5db; background:#fff; cursor:pointer; font-weight:700;}
+    button.primary{background:#111827; color:#fff; border-color:#111827;}
+    .scoreBox{display:flex; align-items:center; gap:12px; flex-wrap:wrap;}
+    .big{font-size:34px; font-weight:900;}
+    .bar{height:12px; background:#e5e7eb; border-radius:999px; overflow:hidden; flex:1 1 260px;}
+    .bar > div{height:100%; background:#111827; width:0%;}
+    ul{margin:8px 0 0 18px;}
+    details summary{cursor:pointer; font-weight:800;}
+    footer{padding:24px 16px; color:#6b7280; font-size:12px; text-align:center;}
+    .small{font-size:12px; color:#6b7280;}
+    .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>자연선택 시뮬레이터</h1>
+    <p>생물종(국명/학명)을 입력하고 조건을 체크하면, 자연선택이 “관측될 가능성(상대 점수)”을 계산합니다.</p>
+  </header>
+
+  <main>
+    <div class="card warn">
+      <b>주의</b>: 학습용 “상대 점수”입니다. 실제 자연선택은 자료(개체군·유전·환경)와 모델에 따라 달라집니다.
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <div>
+          <label class="title" for="speciesInput">생물종 입력 (국명 또는 학명)</label>
+          <input id="speciesInput" type="text" list="speciesList" placeholder="예: Homo sapiens / 붉은귀거북 / ..." />
+          <datalist id="speciesList"></datalist>
+          <div class="hint">CSV를 업로드하면 자동완성 목록이 채워집니다(선택).</div>
+        </div>
+        <div>
+          <label class="title" for="csvFile">종 목록 CSV 불러오기(선택)</label>
+          <input id="csvFile" type="file" accept=".csv,text/csv" />
+          <div class="hint">국립생물자원관에서 내려받은 CSV를 업로드해 사용하세요.</div>
+        </div>
+      </div>
+
+      <details style="margin-top:10px;">
+        <summary>CSV 형식 안내</summary>
+        <div class="small" style="margin-top:8px;">
+          열 이름이 <span class="mono">국명</span>, <span class="mono">학명</span>, <span class="mono">scientificName</span> 등이라면 자동 인식합니다.
+          인식이 안 되면 CSV의 앞 2개 열을 사용합니다.
+        </div>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2 style="margin:0 0 8px; font-size:16px;">핵심개념 조건화 체크리스트</h2>
+      <div class="small">자연선택을 “무조건 일어나는 현상”이 아니라, <b>조건이 갖춰질 때 관측되기 쉬운 과정</b>으로 보고 점수화합니다.</div>
+
+      <fieldset>
+        <legend>유전·변이 조건</legend>
+        <div class="checks" id="geneticChecks"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>개체군·생태 조건</legend>
+        <div class="checks" id="popChecks"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>환경·선택압 조건</legend>
+        <div class="checks" id="envChecks"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>관측(실험/현장) 가능성 조건</legend>
+        <div class="checks" id="obsChecks"></div>
+      </fieldset>
+
+      <div class="row" style="margin-top:10px;">
+        <div>
+          <label class="title" for="timeScale">관측 기간(대략)</label>
+          <select id="timeScale">
+            <option value="short">짧음(수일~수주)</option>
+            <option value="mid" selected>중간(수개월)</option>
+            <option value="long">김(수년 이상)</option>
+          </select>
+          <div class="hint">세대 시간이 길수록 짧은 기간에서 관측이 어렵습니다.</div>
+        </div>
+        <div>
+          <label class="title" for="humanIntervention">인간 개입 정도</label>
+          <select id="humanIntervention">
+            <option value="none" selected>거의 없음(자연 상태)</option>
+            <option value="mod">중간(서식지 변화/먹이 공급/부분 관리)</option>
+            <option value="high">높음(사육/재배/유전자 편집 등)</option>
+          </select>
+          <div class="hint">개입이 높으면 선택압이 강해질 수도 있지만, 인위선택으로 해석될 여지도 커집니다.</div>
+        </div>
+      </div>
+
+      <div class="btns">
+        <button class="primary" id="calcBtn" type="button">점수 계산</button>
+        <button id="resetBtn" type="button">초기화</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin:0 0 8px; font-size:16px;">예측 결과</h2>
+      <div class="scoreBox">
+        <div class="big" id="score">—</div>
+        <div class="bar"><div id="barFill"></div></div>
+      </div>
+      <div class="small" id="interpret" style="margin-top:8px;"></div>
+      <div id="explain" style="margin-top:10px;"></div>
+    </div>
+
+    <div class="card">
+      <details>
+        <summary>체크가 안 될 때(문제 해결)</summary>
+        <div class="small" style="margin-top:8px;">
+          이 버전은 <b>input + label(for)</b> 방식이라 모바일에서도 체크가 안정적으로 동작합니다.
+          그래도 이상하면 브라우저를 새로고침 후 다시 시도하세요.
+        </div>
+      </details>
+    </div>
+  </main>
+
+  <footer>자연선택 시뮬레이터 · v2</footer>
+
+<script>
+  // ---- Conditions (weights are heuristic) ----
+  const GENETIC = [
+    {id:"var_present", w:8,  t:"개체 간 변이가 충분함", d:"형태/생리/행동 개인차가 관측됨"},
+    {id:"heritability", w:10, t:"변이가 유전됨(유전력 존재)", d:"선택이 다음 세대로 전달될 기반이 있음"},
+    {id:"standing_var", w:4, t:"기존(standing) 변이가 풍부함", d:"새 돌연변이 없이도 선택 진행 가능"},
+    {id:"mutation_supply", w:5, t:"새 변이 공급(돌연변이/재조합) 가능", d:"장기적으로 변이가 고갈되지 않음"},
+    {id:"genetic_marker", w:4, t:"측정 가능한 형질/표지 확보", d:"표현형·지표를 수집할 수 있음"},
+    {id:"recombination", w:3, t:"유전적 다양성 유지 메커니즘", d:"재조합/다양성 유지가 확인됨"},
+    {id:"sexual_selection", w:2, t:"성선택 요인이 존재", d:"짝짓기 성공 차이가 선택으로 이어질 수 있음"}
+  ];
+
+  const POP = [
+    {id:"largeN", w:6, t:"개체군 크기가 충분함", d:"표본이 너무 작으면 변화 추적이 어려움"},
+    {id:"short_gen", w:10, t:"세대 시간이 짧음", d:"짧은 기간에도 변화 관측이 쉬움"},
+    {id:"repro_diff", w:8, t:"번식 성공의 차이가 발생", d:"생존·번식률 차이가 선택을 만듦"},
+    {id:"limited_gene_flow", w:6, t:"유전자 흐름이 제한됨", d:"지역적 적응이 유지되기 쉬움"},
+    {id:"structured_pop", w:3, t:"개체군 구조가 뚜렷함", d:"부분 집단 간 결과가 다를 수 있음"},
+    {id:"niche_diff", w:5, t:"서식지/생태적 지위 차이가 큼", d:"선택압이 공간적으로 달라짐"},
+    {id:"density_depend", w:4, t:"밀도 의존 요인 존재", d:"경쟁/질병 등으로 선택압 변동"},
+    {id:"bottleneck", w:2, t:"병목/창시자 효과 가능", d:"빠른 변화가 나타날 수 있으나 해석 주의"}
+  ];
+
+  const ENV = [
+    {id:"strong_sel", w:12, t:"선택압이 강함", d:"생존/번식에 큰 차이를 만드는 요인 존재"},
+    {id:"resource_limit", w:6, t:"자원 제한이 뚜렷함", d:"경쟁이 선택을 강화"},
+    {id:"predator_pathogen", w:6, t:"포식/기생/병원체 압력", d:"방어 형질 선택 가능"},
+    {id:"climate_shift", w:6, t:"기후·온도·강수 변화", d:"적응 형질 선택 가능"},
+    {id:"pollution", w:5, t:"오염/독성 물질 노출", d:"내성 형질 선택 가능"},
+    {id:"biotic_change", w:4, t:"경쟁자/먹이/공생 변화", d:"생물적 상호작용이 선택압 변화"},
+    {id:"directional_change", w:4, t:"환경 변화 방향이 비교적 일정", d:"선택 방향이 일관될수록 변화가 뚜렷"},
+    {id:"novel_env", w:4, t:"새로운 환경(침입/이동)", d:"적응을 촉진하는 조건"},
+    {id:"stochastic", w:2, t:"환경 변동이 큼(불규칙)", d:"예측 난이도↑(관측 어려움↑)"}
+  ];
+
+  const OBS = [
+    {id:"baseline_data", w:6, t:"기준선(초기) 데이터가 있음", d:"변화 전 상태를 알아야 비교 가능"},
+    {id:"repeat_measure", w:6, t:"반복 측정/추적 가능", d:"시계열 자료 확보"},
+    {id:"clear_trait", w:6, t:"측정 가능한 형질이 명확함", d:"체형/성장률/내성 등"},
+    {id:"control_compare", w:5, t:"대조군/비교집단 설정 가능", d:"다른 조건과 비교 가능"},
+    {id:"confound_manage", w:3, t:"혼란변수 통제/기록 가능", d:"원인-결과 해석이 쉬워짐"},
+    {id:"sample_access", w:4, t:"표본 확보가 용이함", d:"현장 접근/사육 가능"},
+    {id:"ethics_ok", w:3, t:"윤리·안전·규정상 수행 가능", d:"학교/기관 규정 준수 가능"}
+  ];
+
+  function escapeHtml(s){
+    return (s||"").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  }
+
+  function renderChecks(list, containerId){
+    const el = document.getElementById(containerId);
+    el.innerHTML = "";
+    list.forEach(item=>{
+      const wrap = document.createElement("div");
+      wrap.className = "check";
+
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.id = item.id;
+      cb.dataset.weight = String(item.w);
+
+      const lab = document.createElement("label");
+      lab.htmlFor = item.id;
+      lab.innerHTML = `<b>${escapeHtml(item.t)}</b><div class="meta">${escapeHtml(item.d)} · (+${item.w})</div>`;
+
+      // Extra safety: clicking anywhere in the box toggles checkbox
+      wrap.addEventListener("click", (e)=>{
+        if(e.target.tagName.toLowerCase() === "input") return;
+        if(e.target.tagName.toLowerCase() === "label") return; // label handles itself
+        cb.checked = !cb.checked;
+      });
+
+      wrap.appendChild(cb);
+      wrap.appendChild(lab);
+      el.appendChild(wrap);
+    });
+  }
+
+  renderChecks(GENETIC, "geneticChecks");
+  renderChecks(POP, "popChecks");
+  renderChecks(ENV, "envChecks");
+  renderChecks(OBS, "obsChecks");
+
+  function clamp(n, a, b){ return Math.max(a, Math.min(b, n)); }
+
+  function computeScore(){
+    const species = document.getElementById("speciesInput").value.trim();
+    const checked = Array.from(document.querySelectorAll('input[type="checkbox"]:checked'));
+    const raw = checked.reduce((s,cb)=> s + Number(cb.dataset.weight||0), 0);
+    const total = [...GENETIC, ...POP, ...ENV, ...OBS].reduce((s,it)=> s+it.w, 0);
+
+    let score = (raw / total) * 100;
+
+    // Time scale modifier (simple)
+    const ts = document.getElementById("timeScale").value;
+    const hasShortGen = document.getElementById("short_gen")?.checked;
+    if(ts === "short") score *= (hasShortGen ? 1.05 : 0.85);
+    if(ts === "mid") score *= 1.00;
+    if(ts === "long") score *= 1.08;
+
+    // Human intervention modifier (simple)
+    const hi = document.getElementById("humanIntervention").value;
+    if(hi === "none") score *= 1.00;
+    if(hi === "mod") score *= 1.03;
+    if(hi === "high") score *= 0.98;
+
+    score = clamp(score, 0, 100);
+
+    let band = (score < 30) ? "낮음" :
+               (score < 60) ? "중간" :
+               (score < 80) ? "높음" : "매우 높음";
+
+    const picked = checked.map(cb => cb.id);
+
+    return {species, score: Math.round(score), band, picked};
+  }
+
+  function idToText(id){
+    const all = [...GENETIC, ...POP, ...ENV, ...OBS];
+    const item = all.find(x=>x.id===id);
+    return item ? item.t : id;
+  }
+
+  function renderResult(res){
+    document.getElementById("score").textContent = res.score + " / 100";
+    document.getElementById("barFill").style.width = res.score + "%";
+
+    const sp = res.species ? `입력 종: <b>${escapeHtml(res.species)}</b>` : `입력 종: <span class="small">미입력</span>`;
+    document.getElementById("interpret").innerHTML = `${sp} · 예측(상대) 수준: <b>${res.band}</b>`;
+
+    const explain = document.getElementById("explain");
+    if(res.picked.length === 0){
+      explain.innerHTML = `<div class="small">체크된 조건이 없습니다. 조건을 선택한 뒤 다시 계산해 주세요.</div>`;
+      return;
+    }
+    const items = res.picked.slice(0, 10).map(id => `<li>${escapeHtml(idToText(id))}</li>`).join("");
+    const more = res.picked.length > 10 ? `<li>… 외 ${res.picked.length-10}개</li>` : "";
+    explain.innerHTML = `
+      <div><b>점수에 반영된 조건(일부)</b></div>
+      <ul>${items}${more}</ul>
+      <div class="small" style="margin-top:8px;">
+        해석 팁: 점수가 높아도 “관측 가능성”이 높다는 뜻입니다(절대 확률 아님). 기준선·반복측정·대조군을 확보하면 해석이 안정됩니다.
+      </div>
+    `;
+  }
+
+  document.getElementById("calcBtn").addEventListener("click", ()=>{
+    renderResult(computeScore());
+  });
+
+  document.getElementById("resetBtn").addEventListener("click", ()=>{
+    document.getElementById("speciesInput").value = "";
+    document.querySelectorAll('input[type="checkbox"]').forEach(cb=>cb.checked=false);
+    document.getElementById("timeScale").value = "mid";
+    document.getElementById("humanIntervention").value = "none";
+    document.getElementById("score").textContent = "—";
+    document.getElementById("barFill").style.width = "0%";
+    document.getElementById("interpret").textContent = "";
+    document.getElementById("explain").textContent = "";
+  });
+
+  // ---- CSV loading to datalist (client-side) ----
+  document.getElementById("csvFile").addEventListener("change", async (e)=>{
+    const file = e.target.files?.[0];
+    if(!file) return;
+    const text = await file.text();
+    const rows = parseCSV(text);
+    if(rows.length < 2) return;
+
+    const header = rows[0].map(h=>String(h||"").trim());
+    const norm = s => String(s||"").toLowerCase().replace(/\s/g,"");
+    const wanted = ["국명","학명","scientificname","scientificnamekor","koreanname","korname","name"];
+
+    const cols = header.map((h,i)=>({h:norm(h), i}))
+      .filter(x => wanted.some(w => x.h.includes(norm(w))))
+      .map(x=>x.i);
+
+    const names = [];
+    for(let r=1; r<rows.length; r++){
+      const row = rows[r] || [];
+      const picks = cols.length ? cols.map(ci => row[ci]).filter(Boolean) : [row[0], row[1]].filter(Boolean);
+      picks.forEach(v=>{
+        const s = String(v).trim();
+        if(s.length>1 && !names.includes(s)) names.push(s);
+      });
+      if(names.length > 5000) break;
+    }
+    fillDatalist(names);
+  });
+
+  function fillDatalist(names){
+    const dl = document.getElementById("speciesList");
+    dl.innerHTML = "";
+    names.slice(0, 5000).forEach(n=>{
+      const opt = document.createElement("option");
+      opt.value = n;
+      dl.appendChild(opt);
+    });
+  }
+
+  // Minimal CSV parser (comma + quotes)
+  function parseCSV(text){
+    const rows = [];
+    let row = [];
+    let cur = "";
+    let inQuotes = false;
+
+    for(let i=0;i<text.length;i++){
+      const ch = text[i];
+      const next = text[i+1];
+
+      if(ch === '"'){
+        if(inQuotes && next === '"'){ cur += '"'; i++; }
+        else { inQuotes = !inQuotes; }
+      } else if(ch === ',' && !inQuotes){
+        row.push(cur); cur = "";
+      } else if((ch === '\n' || ch === '\r') && !inQuotes){
+        if(ch === '\r' && next === '\n') i++;
+        row.push(cur); rows.push(row);
+        row = []; cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    if(cur.length || row.length){ row.push(cur); rows.push(row); }
+    return rows;
+  }
+</script>
+</body>
+</html>
